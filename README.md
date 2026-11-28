@@ -26,7 +26,9 @@ Raspberry Pi 4B (Debian Trixie ARM64) — fixed IP via DHCP reservation on the r
                           |
                           /mnt/nas
                                 |
-                                FileBrowser Quantum (LAN only)
+                                +-- FileBrowser Quantum (LAN only)
+                                +-- apps/    live app data, incl. the observability stack
+                                +-- backups/ nightly and daily backups
 
 Internet
   |
@@ -51,8 +53,8 @@ Raspberry Pi 4B
 | File manager | FileBrowser Quantum | LAN only |
 | Backup | rsync over SSH via anacron | |
 | External access | Cloudflare Tunnel | Replaces port forwarding — ISP-agnostic |
-| Metrics | Prometheus + Grafana + Node Exporter | Separate host (Docker Compose) |
-| Logs | Grafana Alloy + Loki + Grafana | Alloy on Pi, Loki on separate host |
+| Metrics | Prometheus + Grafana + Node Exporter | On the Pi (Docker Compose), data on the array |
+| Logs | Grafana Alloy + Loki + Grafana | On the Pi, data on the array |
 | Alerting | Grafana alert rules → email | Prometheus + Loki alert rules |
 | Service management | systemd | |
 
@@ -96,7 +98,9 @@ This is a known limitation when using the Pi 4B outside its original design inte
 
 ## Backup Scope
 
-Daily incremental rsync of selected folders from connected devices to the NAS. Managed via anacron; runs daily, tolerates missed runs. A wrapper script captures the exit code of every rsync job and writes a `backup_last_success` metric to Node Exporter's textfile collector — making backup health visible in Prometheus without log parsing.
+**From the computer:** daily dated snapshots of selected folders over rsync/SSH, managed by anacron (tolerates missed runs). Each snapshot lives in `backups/<device>/YYYY-MM-DD/`; unchanged files are hard links to the previous day (`rsync --link-dest`), so a day costs only what changed, and 30 days are kept. A deletion or corruption on the source no longer wipes the only copy, which a plain mirror would. The copy is root-only (`--chmod=D700,F600 --chown=root:root`): FileBrowser can't read it, and restores go over SSH with sudo. Re-downloadable model files are excluded. A wrapper script captures the exit code of every rsync job and writes a `backup_last_success` metric to Node Exporter's textfile collector — making backup health visible in Prometheus without log parsing.
+
+**On the Pi:** live app data sits on the array under `apps/`, never the SD card, and each service has `RequiresMountsFor=/mnt/nas` so it won't start on a bare mountpoint. Nightly jobs write dated, root-only copies to `backups/`: SQLite databases via `sqlite3 .backup` (30 kept), the observability stack as a tarball taken with the stack briefly stopped (7 kept), and the Pi's own config (Pi-hole Teleporter export, tunnel, nginx, systemd units, fstab, mdadm, crontabs; 30 kept). The config itself stays on the SD card, because DNS, the tunnel and nginx must not depend on the array mounting. Each job records its own success timestamp, so a single stale job alerts by name. Every backup has been restored to a scratch directory and checked (integrity, row counts, checksums).
 
 ---
 
@@ -129,7 +133,7 @@ Daily incremental rsync of selected folders from connected devices to the NAS. M
 
 ## Monitoring & Observability
 
-System health is monitored via a Prometheus + Grafana stack for metrics and a Loki + Grafana stack for logs. All observability services (Prometheus, Loki, Grafana) run on a separate host via Docker Compose. Grafana Alloy and Node Exporter run on the Pi.
+System health is monitored via a Prometheus + Grafana stack for metrics and a Loki + Grafana stack for logs. All of it runs on the Pi: Prometheus, Loki and Grafana via Docker Compose (data on the array), with Grafana Alloy and Node Exporter as systemd services. Two external checks from a phone cover what the Pi can't report on itself (see Design Decisions).
 
 ### Screenshot
 
@@ -140,7 +144,7 @@ System health is monitored via a Prometheus + Grafana stack for metrics and a Lo
 | Layer | Component |
 |---|---|
 | Metrics collection | Node Exporter (port 9100, LAN only) |
-| Metrics storage | Prometheus (separate host, scrapes every 15s) |
+| Metrics storage | Prometheus (on the Pi, `127.0.0.1:9090`, scrapes every 15s) |
 | Visualisation | Grafana — Pi Monitor dashboard |
 | Alerting | Grafana alert rules → email |
 
@@ -149,7 +153,7 @@ System health is monitored via a Prometheus + Grafana stack for metrics and a Lo
 | Layer | Component |
 |---|---|
 | Log collection | Grafana Alloy (systemd service on Pi) |
-| Log storage | Loki (separate host, port 3100) |
+| Log storage | Loki (on the Pi, `127.0.0.1:3100`) |
 | Visualisation | Grafana — Pi System Logs panel |
 | Alerting | Grafana alert rules → email (LogQL-based) |
 
@@ -170,6 +174,8 @@ Alloy tails the systemd journal and ships all events to Loki with `job="pi"` and
 
 **`backup_last_success`** — Written by the backup wrapper script after each anacron run. Value `1` if all rsync jobs exited cleanly, `0` if any job failed.
 
+**`backup_job_last_success_timestamp{backup="<job>"}`** — Written by a small `backup-mark <job>` helper when a Pi-side backup job succeeds. One series per job, so a stale alert names the job.
+
 **`raid_health`** — Written by a cron job every 5 minutes. Parses `mdadm --detail` output; value `1` if array state is `clean`, `0` for any other state. Superseded for alerting by Node Exporter's native `node_md_*` metrics (see Design Decisions).
 
 ### Alert Rules
@@ -183,14 +189,21 @@ Provisioned from git (read-only in the Grafana UI). All route to email and repea
 | Host unreachable | Prometheus | `up == 0` | 10m |
 | Backup Last Success | Prometheus | `backup_last_success == 0` | 1h |
 | Backup Stale | Prometheus | Backup metric not written for > 36h | None |
+| Pi Backup Stale | Prometheus | Any Pi-side backup job's last success > 26h old (one alert per job) | None |
+| Certbot renewal failed | Loki | A failed certbot renewal in the journal | None |
 | High CPU | Prometheus | CPU > 80% | 10m |
 | SSH Brute Force | Loki | `count_over_time({job="pi"} \|= "Failed password" [5m]) > 5` | 1m |
 
-The monitoring host sleeps, so gaps in data keep each rule's last state rather than resolving and re-firing. Host unreachable covers the case that hides: with no fresh data, every other rule would stay silently in its last state.
+Metric rules keep their last state on missing data rather than resolving and re-firing. Host unreachable covers the case that hides: with no fresh data, every other rule would stay silently in its last state. Log-based rules treat no data as OK (no failed logins means no log lines).
 
 ### Design Decisions
 
-**Monitoring runs on a separate host** — if the Pi goes down, the monitoring system must remain operational to detect and report it. Running Prometheus and Loki on the same host being monitored creates a single point of failure for both the system and its observer.
+**Monitoring moved onto the Pi (November 2026)** — it originally ran on a separate host (a laptop) so the observer wouldn't share a failure domain with the system it watches. In practice the laptop was the weak link: sleep gaps caused false and re-firing alerts, the stack depended on a desktop app starting at login, and there was no monitoring while the laptop was off or away. The Pi had the headroom (about 0.5 GB of 3.8 GB used; the stack needs about 0.8 GB). The shared failure domain is covered from outside instead:
+- **Pi down:** a phone uptime monitor checks a site served from the Pi.
+- **Grafana down while the Pi is up:** the same monitor checks Grafana's `/api/health` through the Cloudflare Tunnel, behind Cloudflare Access that admits only the enrolled phone (device posture, not a secret in the URL).
+- **Prometheus or Loki down while Grafana is up:** Grafana's own datasource-error alerts.
+
+Data lives on the array, never the SD card, and Docker won't start until the array is mounted. Dashboards are exported to git, alongside the already-provisioned alert rules and data sources, so everything except metric and log history can be rebuilt from the repo.
 
 **Textfile collector over log scraping for metrics** — anacron exit codes are not natively exposed by Node Exporter. A wrapper script captures the exit code and writes a `.prom` file. Simpler and more reliable than parsing journal logs.
 
@@ -218,7 +231,7 @@ The monitoring host sleeps, so gaps in data keep each rule's last state rather t
 server:
   port: 8080
   cacheDir: /opt/filebrowser/tmp
-  database: /opt/filebrowser/database.db
+  database: /mnt/nas/apps/filebrowser/filebrowser.sqlite
   sources:
     - path: "/mnt/nas"
       config:
@@ -280,7 +293,7 @@ loki.relabel "pi_labels" {
 
 loki.write "default" {
   endpoint {
-    url = "http://<grafana-host-ip>:3100/loki/api/v1/push"
+    url = "http://localhost:3100/loki/api/v1/push"
   }
 }
 ```
@@ -319,7 +332,7 @@ sudo systemctl status alloy
 sudo journalctl -u alloy -f
 
 # Verify Loki receiving logs
-curl -s "http://<grafana-host-ip>:3100/loki/api/v1/label/job/values" | python3 -m json.tool
+curl -s "http://localhost:3100/loki/api/v1/label/job/values" | python3 -m json.tool
 
 # Backup metric
 cat /var/lib/node_exporter/textfile_collector/backup_all.prom
