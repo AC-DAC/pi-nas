@@ -304,8 +304,9 @@ loki.write "default" {
 
 Notify automatically, update deliberately — every update keeps exactly one previous version to roll back to.
 
-- **Monitoring stack (Prometheus, Grafana, Loki):** images pinned to exact versions in Docker Compose. Self-hosted [Renovate](https://docs.renovatebot.com/) runs daily on GitHub Actions, signed in as a private GitHub App so its PRs trigger email notifications, and opens a PR once a new release is 7 days old. Each PR is reviewed against the release notes and open upstream issues, merged, then applied with `docker compose up -d`.
+- **Monitoring stack (Prometheus, Grafana, Loki):** images pinned to exact versions in Docker Compose. Self-hosted [Renovate](https://docs.renovatebot.com/) runs on GitHub Actions, signed in as a private GitHub App so its PRs trigger email notifications, and opens PRs weekly (security fixes any time) once a new release is 7 days old. Each PR is reviewed against the release notes and open upstream issues, merged, then applied with `docker compose up -d`.
 - **FileBrowser Quantum:** version pinned in Ansible vars (also tracked by Renovate). An Ansible playbook stops the service, keeps the current binary and database as `.prev`, installs the new release, health-checks the web UI, and restores the previous version automatically if the check fails.
+- **Cloudflare Tunnel (`cloudflared`):** installed from Cloudflare's apt source with auto-update off. A daily systemd timer compares the installed and available versions and logs the result to the journal → Alloy → Loki; Grafana emails when an update is available, when the check keeps failing, or when a rolled-back binary no longer matches the installed package. An Ansible playbook keeps the current binary, updates, checks the service, the tunnel's connections and a public site through the tunnel, and puts the previous binary back (and holds the package) if any check fails.
 
 ---
 
