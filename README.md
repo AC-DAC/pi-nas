@@ -186,7 +186,7 @@ Provisioned from git (read-only in the Grafana UI). All route to email and repea
 |---|---|---|---|
 | RAID Health | Prometheus | `node_md_disks_required - node_md_disks{state="active"} > 0`, or host up but array metrics missing | 5m |
 | Disk link errors | Loki | Any `uas_eh_abort_handler`, `USB disconnect` or disk I/O error in the last hour | None |
-| Host unreachable | Prometheus | `up == 0` | 10m |
+| Pi NAS unreachable | Prometheus | `up{job="pi"} == 0` | 10m |
 | Backup Last Success | Prometheus | `backup_last_success == 0` | 1h |
 | Backup Stale | Prometheus | Backup metric not written for > 36h | None |
 | Pi Backup Stale | Prometheus | Any Pi-side backup job's last success > 26h old (one alert per job) | None |
