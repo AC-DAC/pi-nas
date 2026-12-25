@@ -363,13 +363,6 @@ sudo journalctl | grep "macbook-backup-all" | tail -5
 
 # Force manual backup
 sudo bash /usr/local/bin/backup-all.sh
-
-# Update FileBrowser Quantum
-sudo systemctl stop filebrowser
-curl -fsSL -o filebrowser https://github.com/gtsteffaniak/filebrowser/releases/latest/download/linux-arm64-filebrowser
-chmod +x filebrowser
-sudo mv filebrowser /usr/local/bin/filebrowser
-sudo systemctl start filebrowser
 ```
 
 ---
