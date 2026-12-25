@@ -167,7 +167,7 @@ Alloy tails the systemd journal and ships all events to Loki with `job="pi"` and
 | Memory Available % | Prometheus | `node_memory_MemAvailable_bytes` |
 | Disk Usage % | Prometheus | Root filesystem (`/`) |
 | NAS Disk Usage % | Prometheus | NAS mount (`/mnt/nas`) |
-| Load Average | Prometheus | `node_load1` |
+| Load Average | Prometheus | `node_load1`, `node_load5`, `node_load15` |
 | Pi System Logs | Loki | `{job="pi"}` |
 
 ### Custom Metrics — Textfile Collector
