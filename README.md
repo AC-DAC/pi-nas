@@ -281,7 +281,7 @@ WantedBy=multi-user.target
 tunnel: <tunnel-id>
 credentials-file: /etc/cloudflared/<tunnel-id>.json
 ingress:
-  - hostname: aersia.alexchuc.au
+  - hostname: player.example.com   # the site's own hostname
     service: https://localhost:443
     originRequest:
       noTLSVerify: true
