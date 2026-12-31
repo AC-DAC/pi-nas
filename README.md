@@ -98,7 +98,7 @@ This is a known limitation when using the Pi 4B outside its original design inte
 
 ## Backup Scope
 
-**From the computer:** daily dated snapshots of selected folders over rsync/SSH, managed by anacron (tolerates missed runs). Each snapshot lives in `backups/<device>/YYYY-MM-DD/`; unchanged files are hard links to the previous day (`rsync --link-dest`), so a day costs only what changed, and 30 days are kept. A deletion or corruption on the source no longer wipes the only copy, which a plain mirror would. The copy is root-only (`--chmod=D700,F600 --chown=root:root`): FileBrowser can't read it, and restores go over SSH with sudo. Re-downloadable model files are excluded. A wrapper script captures the exit code of every rsync job and writes a `backup_last_success` metric to Node Exporter's textfile collector — making backup health visible in Prometheus without log parsing.
+**From the computer:** daily dated snapshots of selected folders over rsync/SSH, managed by anacron (tolerates missed runs). Each snapshot lives in `backups/<device>/YYYY-MM-DD/`; unchanged files are hard links to the last complete snapshot (`rsync --link-dest`), so a day costs only what changed, and 30 days are kept. A deletion or corruption on the source no longer wipes the only copy, which a plain mirror would. The copy is root-only (`--chmod=D700,F600 --chown=root:root`): FileBrowser can't read it, and restores go over SSH with sudo. Re-downloadable model files are excluded. A wrapper script captures the exit code of every rsync job and writes a `backup_last_success` metric to Node Exporter's textfile collector — making backup health visible in Prometheus without log parsing.
 
 **On the Pi:** live app data sits on the array under `apps/`, never the SD card, and each service has `RequiresMountsFor=/mnt/nas` so it won't start on a bare mountpoint. Nightly jobs write dated, root-only copies to `backups/`: SQLite databases via `sqlite3 .backup` (30 kept), the observability stack as a tarball taken with the stack briefly stopped (7 kept), and what a rebuild of the Pi needs (Pi-hole Teleporter export, package and unit lists, and whole folders such as `/etc` and the home directory rather than a file list, which goes stale; 30 kept). The config itself stays on the SD card, because DNS, the tunnel and nginx must not depend on the array mounting. Each job records its own success timestamp, so a single stale job alerts by name. Every backup has been restored to a scratch directory and checked (integrity, row counts, checksums), and in December 2026 the Pi was rebuilt on a new boot card from them and a copy of the old card.
 
@@ -157,7 +157,7 @@ System health is monitored via a Prometheus + Grafana stack for metrics and a Lo
 | Visualisation | Grafana — Pi System Logs panel |
 | Alerting | Grafana alert rules → email (LogQL-based) |
 
-Alloy tails the systemd journal and ships all events to Loki with `job="pi"` and `host="rp4b-berrygood"` labels. It also receives the router's system log over UDP (`job="router"`), on a port the firewall opens to the router only. UFW blocks, SSH authentication failures, sudo sessions, and cron events are all visible and queryable in Grafana alongside the metrics panels.
+Alloy tails the systemd journal and ships all events to Loki with `job="pi"` and `host="raspberrypi"` labels. It also receives the router's system log over UDP (`job="router"`), on a port the firewall opens to the router only. UFW blocks, SSH authentication failures, sudo sessions, and cron events are all visible and queryable in Grafana alongside the metrics panels.
 
 ### Dashboard — Pi Monitor
 
@@ -255,6 +255,7 @@ auth:
   methods:
     password:
       enabled: true
+      minLength: 12
 ```
 
 ### `/etc/systemd/system/filebrowser.service`
@@ -294,7 +295,7 @@ ingress:
 loki.source.journal "pi_journal" {
   forward_to = [loki.relabel.pi_labels.receiver]
   labels = {
-    host = "rp4b-berrygood",
+    host = "raspberrypi",
   }
 }
 
@@ -369,4 +370,4 @@ sudo bash /usr/local/bin/backup-all.sh
 
 ## Related Projects
 
-- [aersia-vip-player-android](https://github.com/AC-DAC/aersia-vip-player-android) — self-hosted music player, also running on this Pi
+- [aersia-vip-player-self-hosted-fork](https://github.com/AC-DAC/aersia-vip-player-self-hosted-fork) — self-hosted music player, also running on this Pi ([Android app](https://github.com/AC-DAC/aersia-vip-player-android))
